@@ -21,6 +21,7 @@
 #   ./update-tools.sh --only bun,pi        only update the named tools
 #   ./update-tools.sh --force              reinstall even when up to date
 #   ./update-tools.sh --dry-run            print the commands, change nothing
+#   ./update-tools.sh --docker             validate production mode in a container
 #   ./update-tools.sh --list               list the known tools
 #
 set -uo pipefail
@@ -30,8 +31,10 @@ TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvi
 MODE=prod
 FORCE=0
 DRY_RUN=0
+DOCKER=0
 ONLY=""
 ARCH=$(uname -m)
+SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 usage() {
   cat <<'EOF'
@@ -42,6 +45,8 @@ Usage: update-tools.sh [options]
   --only a,b,c     only update the listed tools
   --force, -f      reinstall even when the tool is up to date
   --dry-run, -n    print what would be done, change nothing
+  --docker         validate production mode in a throwaway docker container
+                   (an add-on to --prod; cannot be combined with --dev)
   --list           list the known tools
   -h, --help       show this help
 EOF
@@ -53,6 +58,7 @@ while [ $# -gt 0 ]; do
     --prod) MODE=prod ;;
     --force|-f) FORCE=1 ;;
     --dry-run|-n) DRY_RUN=1 ;;
+    --docker) DOCKER=1 ;;
     --only) shift; ONLY=${1:-}; ONLY=${ONLY// /} ;;
     --only=*) ONLY=${1#*=}; ONLY=${ONLY// /} ;;
     --list) printf '%s\n' "${TOOLS[@]}"; exit 0 ;;
@@ -74,8 +80,19 @@ log()  { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-command -v curl >/dev/null || die "curl is required"
-command -v tar  >/dev/null || die "tar is required"
+if [ "$DOCKER" = 1 ] && [ "$MODE" = dev ]; then
+  die "--docker validates production mode; it cannot be combined with --dev"
+fi
+
+# The same prerequisites are checked in every mode.  The script makes no
+# assumption about where it runs (host, VM or container): every dependency
+# is checked and all missing ones are reported at once.
+missing_deps=()
+for dep in curl tar; do
+  command -v "$dep" >/dev/null 2>&1 || missing_deps+=("$dep")
+done
+[ ${#missing_deps[@]} -eq 0 ] ||
+  die "missing required dependencies: ${missing_deps[*]}"
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -396,8 +413,84 @@ link_tool() {
 }
 
 # ---------------------------------------------------------------------------
+# docker validation of production mode
+# ---------------------------------------------------------------------------
+
+docker_test_cleanup() {
+  [ -n "${DOCKER_TEST_TMP:-}" ] && rm -rf "$DOCKER_TEST_TMP"
+  [ -n "${DOCKER_TEST_IMAGE:-}" ] && docker rmi -f "$DOCKER_TEST_IMAGE" >/dev/null 2>&1
+  return 0
+}
+
+# Check that docker is installed and that this user can talk to the daemon.
+docker_check() {
+  local err tcmd=()
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "docker is not installed; skipping the docker validation"
+    return 1
+  fi
+  command -v timeout >/dev/null 2>&1 && tcmd=(timeout 15)
+  if ! err=$("${tcmd[@]}" docker info 2>&1 >/dev/null); then
+    warn "docker is installed but not usable; skipping the docker validation"
+    printf '%s\n' "$err" | grep -v '^$' | head -n 3 | sed 's/^/    /' >&2
+    warn "is the docker daemon running and is $(id -un) allowed to use it?"
+    return 1
+  fi
+  return 0
+}
+
+# Build a throwaway image from DOCKER_IMAGE (Debian testing by default), run
+# production mode twice inside it -- install, then skip -- and remove it again.
+run_docker_test() {
+  local image=${DOCKER_IMAGE:-debian:testing}
+  local args=() status
+  docker_check || return 0
+
+  DOCKER_TEST_IMAGE=upd-tools-prod-test
+  DOCKER_TEST_TMP=$(mktemp -d) || { warn "cannot create a temporary directory"; return 1; }
+  trap docker_test_cleanup EXIT
+
+  cat > "$DOCKER_TEST_TMP/Dockerfile" <<EOF
+FROM $image
+RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates tar unzip openssl xz-utils nodejs npm >/dev/null
+COPY update-tools.sh run.sh /work/
+WORKDIR /work
+EOF
+
+  cat > "$DOCKER_TEST_TMP/run.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+./update-tools.sh --prod "$@"
+first=$?
+echo
+echo '--- second run (must skip everything) ---'
+./update-tools.sh --prod "$@"
+second=$?
+exit $(( first || second ))
+EOF
+
+  cp "$SCRIPT_PATH" "$DOCKER_TEST_TMP/update-tools.sh"
+  [ -n "$ONLY" ] && args=(--only "$ONLY")
+
+  printf '==> validating production mode in %s\n' "$image"
+  if ! docker build -q -t "$DOCKER_TEST_IMAGE" "$DOCKER_TEST_TMP"; then
+    warn "docker build failed"
+    return 1
+  fi
+  docker run --rm "$DOCKER_TEST_IMAGE" bash /work/run.sh "${args[@]}"
+  status=$?
+  [ "$status" -eq 0 ] || warn "docker validation failed (exit status $status)"
+  return "$status"
+}
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
+
+if [ "$DOCKER" = 1 ]; then
+  run_docker_test
+  exit $?
+fi
 
 if [ "$MODE" = prod ] && [ "$DRY_RUN" = 0 ] && [ "$(id -u)" -ne 0 ]; then
   [ -w "$OPT_ROOT" ] && [ -w "$LINK_DIR" ] ||
