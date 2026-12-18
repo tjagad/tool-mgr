@@ -364,12 +364,12 @@ install_lazygit() {
   rm -rf "$tmp"
 }
 
-# Neovim ships a whole tree (bin/, lib/, share/) that must stay together, so
-# the prefix content is replaced instead of copying a single binary.
 # Download a tarball that contains one top-level directory and replace the
-# whole prefix tree with it.  The version receipt survives the replacement.
+# whole prefix tree with it.  The new tree is assembled next to the prefix and
+# moved in with a rename, so a failed copy never leaves a half-installed tool.
+# The version receipt survives the replacement.
 install_tree() { # dir url archive-name
-  local dir=$1 url=$2 asset=$3 tmp
+  local dir=$1 url=$2 asset=$3 tmp new old parent
   if [ "$DRY_RUN" = 1 ]; then
     printf '    (dry-run) curl -fsSL %s | tar -x -C %s --strip-components=1\n' "$url" "$dir"
     return 0
@@ -383,12 +383,37 @@ install_tree() { # dir url archive-name
     rm -rf "$tmp"
     return 1
   fi
-  mkdir -p "$dir"
-  find "$dir" -mindepth 1 -maxdepth 1 ! -name .installed-version -exec rm -rf {} +
-  cp -a "$tmp/root/." "$dir/"
-  # mktemp creates 0700 and cp -a carries that mode over; the prefix must stay
-  # traversable for every user.
-  chmod 755 "$dir"
+  # Assemble the replacement next to the prefix: the final move must be a
+  # rename on the same filesystem.  mktemp creates 0700 and cp -a keeps it, so
+  # the mode is fixed before the move.
+  parent=$(dirname "$dir")
+  mkdir -p "$parent" || { rm -rf "$tmp"; return 1; }
+  new=$(mktemp -d "$parent/.${dir##*/}.new.XXXXXX") || { rm -rf "$tmp"; return 1; }
+  if ! cp -a "$tmp/root/." "$new/" || ! chmod 755 "$new"; then
+    rm -rf "$new" "$tmp"
+    return 1
+  fi
+  if [ -f "$dir/.installed-version" ]; then
+    cp -a "$dir/.installed-version" "$new/"
+  fi
+  # mv cannot atomically exchange two non-empty directories, so the old tree
+  # is renamed away first and restored if the new one cannot take its place.
+  if [ -e "$dir" ]; then
+    old="$new.old"
+    if ! mv "$dir" "$old"; then
+      rm -rf "$new" "$tmp"
+      return 1
+    fi
+    if ! mv "$new" "$dir"; then
+      mv "$old" "$dir"
+      rm -rf "$new" "$tmp"
+      return 1
+    fi
+    rm -rf "$old"
+  elif ! mv "$new" "$dir"; then
+    rm -rf "$new" "$tmp"
+    return 1
+  fi
   rm -rf "$tmp"
 }
 
