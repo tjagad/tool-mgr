@@ -497,7 +497,8 @@ docker_check() {
 }
 
 # Build a throwaway image from DOCKER_IMAGE (Debian testing by default), run
-# production mode twice inside it -- install, then skip -- and remove it again.
+# production mode twice inside it -- install, then skip -- uninstall
+# everything and remove the image again.
 run_docker_test() {
   local image=${DOCKER_IMAGE:-debian:testing}
   local args=() status
@@ -523,7 +524,22 @@ echo
 echo '--- second run (must skip everything) ---'
 ./update-tools.sh --prod "$@"
 second=$?
-exit $(( first || second ))
+echo
+echo '--- uninstall (must remove everything) ---'
+./update-tools.sh uninstall --prod "$@"
+third=$?
+for d in /opt/*; do
+  [ -e "$d" ] || continue
+  echo "leftover prefix: $d"
+  third=1
+done
+for l in /usr/local/bin/*; do
+  [ -L "$l" ] || continue
+  case $(readlink "$l") in
+    /opt/*) echo "leftover link: $l"; third=1 ;;
+  esac
+done
+exit $(( first || second || third ))
 EOF
 
   cp "$SCRIPT_PATH" "$DOCKER_TEST_TMP/update-tools.sh"
@@ -573,6 +589,10 @@ if [ "$ACTION" = uninstall ]; then
     log "$t ($OPT_ROOT/$t)"
     uninstall_tool "$t"
   done
+  if [ "$MODE" = dev ] && [ "$DRY_RUN" = 0 ]; then
+    # drop the directory skeleton an install created, when it is empty
+    rmdir "$OPT_ROOT" "$LINK_DIR" "$(dirname "$OPT_ROOT")" 2>/dev/null
+  fi
   print_summary
   [ "$FAILED" = 0 ] || exit 1
   exit 0

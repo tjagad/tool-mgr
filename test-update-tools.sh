@@ -267,7 +267,14 @@ t_dev_uninstall() {
   # uninstalling again is clean
   out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim 2>&1) || return 1
   grep -q 'nvim: not installed' <<<"$out" || { tail -n 5 <<<"$out"; return 1; }
-  echo "detail: removed the nvim prefix and links, kept lazygit, second uninstall clean"
+
+  # the last tool takes the .local skeleton with it
+  out=$(cd "$d" && ./update-tools.sh uninstall --dev 2>&1) || {
+    tail -n 5 <<<"$out"
+    return 1
+  }
+  [ ! -e "$d/.local" ] || { echo "the .local skeleton survived the last uninstall"; return 1; }
+  echo "detail: removed the nvim prefix and links, kept lazygit, then removed the .local skeleton"
 }
 
 t_docker_prod() {
@@ -286,7 +293,11 @@ t_docker_prod() {
     return 1
   fi
   grep -q 'up to date' <<<"$second" || return 1
-  echo "detail: container install succeeded, second run skipped"
+  grep -q -- '--- uninstall (must remove everything) ---' <<<"$out" || {
+    echo "the uninstall run did not happen"
+    return 1
+  }
+  echo "detail: container install succeeded, second run skipped, uninstall left nothing"
 }
 
 t_dind_no_docker() {
