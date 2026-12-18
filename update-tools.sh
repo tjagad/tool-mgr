@@ -27,7 +27,7 @@
 #
 set -uo pipefail
 
-TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim)
+TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim telegram)
 
 MODE=prod
 ACTION=install
@@ -98,7 +98,7 @@ fi
 # assumption about where it runs (host, VM or container): every dependency
 # is checked and all missing ones are reported at once.
 missing_deps=()
-for dep in curl tar; do
+for dep in curl tar xz; do
   command -v "$dep" >/dev/null 2>&1 || missing_deps+=("$dep")
 done
 [ ${#missing_deps[@]} -eq 0 ] ||
@@ -187,6 +187,7 @@ tool_bin() { # path of the main binary relative to the tool prefix
     pi)         echo .pi/agent/bin/pi ;;
     omp)        echo omp ;;
     nvim)       echo bin/nvim ;;
+    telegram)   echo Telegram ;;
   esac
 }
 
@@ -201,6 +202,8 @@ tool_latest_version() {
     zellij)     latest_github zellij-org/zellij ;;
     omp)        latest_github can1357/oh-my-pi ;;
     nvim)       latest_github neovim/neovim ;;
+    telegram)   curl -fsSL -o /dev/null -w '%{url_effective}' --connect-timeout 15 \
+                  https://telegram.org/dl/desktop/linux | sed 's|.*/||' ;;
     opencode)   curl -fsSL --connect-timeout 15 https://opencode.ai/update/api/latest/cli/npm |
                   grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 |
                   sed -E 's/.*"([^"]+)"$/\1/' ;;
@@ -211,9 +214,20 @@ tool_latest_version() {
   esac | normalize_version
 }
 
+# some tools cannot report their own version: the receipt written after an
+# install is the only record (mouseless has no --version, and Telegram Desktop
+# prints only Qt warnings for --version)
+tool_can_report_version() {
+  case $1 in
+    mouseless|telegram) return 1 ;;
+  esac
+  return 0
+}
+
 # version reported by the installed binary itself
 tool_binary_version() {
   local bin out
+  tool_can_report_version "$1" || return 1
   bin="$OPT_ROOT/$1/$(tool_bin "$1")"
   [ -x "$bin" ] || return 1
   out=$("$bin" --version 2>/dev/null | head -n 1) || true
@@ -333,17 +347,12 @@ install_lazygit() {
 
 # Neovim ships a whole tree (bin/, lib/, share/) that must stay together, so
 # the prefix content is replaced instead of copying a single binary.
-install_neovim() {
-  local dir=$1 target asset url tmp
-  case $ARCH in
-    x86_64|amd64)  target=x86_64 ;;
-    aarch64|arm64) target=arm64 ;;
-    *) warn "nvim: unsupported architecture $ARCH"; return 1 ;;
-  esac
-  asset="nvim-linux-${target}.tar.gz"
-  url="https://github.com/neovim/neovim/releases/latest/download/$asset"
+# Download a tarball that contains one top-level directory and replace the
+# whole prefix tree with it.  The version receipt survives the replacement.
+install_tree() { # dir url archive-name
+  local dir=$1 url=$2 asset=$3 tmp
   if [ "$DRY_RUN" = 1 ]; then
-    printf '    (dry-run) curl -fsSL %s | tar -xz -C %s --strip-components=1\n' "$url" "$dir"
+    printf '    (dry-run) curl -fsSL %s | tar -x -C %s --strip-components=1\n' "$url" "$dir"
     return 0
   fi
   tmp=$(mktemp -d) || return 1
@@ -351,7 +360,7 @@ install_neovim() {
   # prefix.
   if ! curl -fsSL -o "$tmp/$asset" "$url" ||
      ! mkdir -p "$tmp/root" ||
-     ! tar -xzf "$tmp/$asset" -C "$tmp/root" --strip-components=1; then
+     ! tar -xf "$tmp/$asset" -C "$tmp/root" --strip-components=1; then
     rm -rf "$tmp"
     return 1
   fi
@@ -362,6 +371,26 @@ install_neovim() {
   # traversable for every user.
   chmod 755 "$dir"
   rm -rf "$tmp"
+}
+
+install_neovim() {
+  local target
+  case $ARCH in
+    x86_64|amd64)  target=x86_64 ;;
+    aarch64|arm64) target=arm64 ;;
+    *) warn "nvim: unsupported architecture $ARCH"; return 1 ;;
+  esac
+  install_tree "$1" \
+    "https://github.com/neovim/neovim/releases/latest/download/nvim-linux-${target}.tar.gz" \
+    "nvim-linux-${target}.tar.gz"
+}
+
+install_telegram() {
+  case $ARCH in
+    x86_64|amd64) ;;
+    *) warn "telegram: only an x64 build is published (host is $ARCH)"; return 1 ;;
+  esac
+  install_tree "$1" https://telegram.org/dl/desktop/linux tsetup.tar.xz
 }
 
 # ---------------------------------------------------------------------------
@@ -410,6 +439,8 @@ tool_install() {
         bash -c 'curl -fsSL https://omp.sh/install | bash' ;;
     nvim)
       install_neovim "$dir" ;;
+    telegram)
+      install_telegram "$dir" ;;
     *)
       return 1 ;;
   esac
