@@ -27,7 +27,7 @@
 #
 set -uo pipefail
 
-TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim telegram)
+TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim telegram zen)
 
 MODE=prod
 ACTION=install
@@ -114,9 +114,17 @@ selected() {
   return 1
 }
 
-# first x.y.z found in the input
+# first version found in the input, with any suffix dropped: prefer x.y.z, fall
+# back to x.y (Zen releases are tagged like 1.27b)
 normalize_version() {
-  awk 'match($0, /[0-9]+\.[0-9]+\.[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }'
+  awk '
+    { line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++)
+        if (match(line[i], /[0-9]+\.[0-9]+\.[0-9]+/)) { print substr(line[i], RSTART, RLENGTH); exit }
+      for (i = 1; i <= NR; i++)
+        if (match(line[i], /[0-9]+\.[0-9]+/)) { print substr(line[i], RSTART, RLENGTH); exit }
+    }'
 }
 
 version_ge() { # true when $1 >= $2
@@ -188,6 +196,7 @@ tool_bin() { # path of the main binary relative to the tool prefix
     omp)        echo omp ;;
     nvim)       echo bin/nvim ;;
     telegram)   echo Telegram ;;
+    zen)        echo zen ;;
   esac
 }
 
@@ -202,6 +211,7 @@ tool_latest_version() {
     zellij)     latest_github zellij-org/zellij ;;
     omp)        latest_github can1357/oh-my-pi ;;
     nvim)       latest_github neovim/neovim ;;
+    zen)        latest_github zen-browser/desktop ;;
     telegram)   curl -fsSL -o /dev/null -w '%{url_effective}' --connect-timeout 15 \
                   https://telegram.org/dl/desktop/linux | sed 's|.*/||' ;;
     opencode)   curl -fsSL --connect-timeout 15 https://opencode.ai/update/api/latest/cli/npm |
@@ -393,6 +403,18 @@ install_telegram() {
   install_tree "$1" https://telegram.org/dl/desktop/linux tsetup.tar.xz
 }
 
+install_zen() {
+  local target
+  case $ARCH in
+    x86_64|amd64)  target=x86_64 ;;
+    aarch64|arm64) target=aarch64 ;;
+    *) warn "zen: unsupported architecture $ARCH"; return 1 ;;
+  esac
+  install_tree "$1" \
+    "https://github.com/zen-browser/desktop/releases/latest/download/zen.linux-${target}.tar.xz" \
+    "zen.linux-${target}.tar.xz"
+}
+
 # ---------------------------------------------------------------------------
 # install / update one tool
 # ---------------------------------------------------------------------------
@@ -441,6 +463,8 @@ tool_install() {
       install_neovim "$dir" ;;
     telegram)
       install_telegram "$dir" ;;
+    zen)
+      install_zen "$dir" ;;
     *)
       return 1 ;;
   esac
