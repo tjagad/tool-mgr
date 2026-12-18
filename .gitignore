@@ -1,4 +1,4 @@
-# development install tree created by update-tools.sh --dev
+# development install tree created by tool-mgr.sh --dev
 .local/
 
 # semcode index database

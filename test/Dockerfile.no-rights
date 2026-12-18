@@ -1,5 +1,5 @@
 FROM debian:testing
 RUN apt-get update -qq && apt-get install -y -qq curl xz-utils python3 docker-cli >/dev/null \
  && useradd -m tester
-COPY update-tools.sh /work/
+COPY tool-mgr.sh /work/
 WORKDIR /work

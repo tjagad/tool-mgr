@@ -45,24 +45,24 @@ reported at once.
 Install or update everything under `/opt` (the default action):
 
 ```sh
-sudo ./update-tools.sh
+sudo ./tool-mgr.sh
 ```
 
 Remove everything from `/opt` and its links:
 
 ```sh
-sudo ./update-tools.sh uninstall
+sudo ./tool-mgr.sh uninstall
 ```
 
 Options:
 
 ```sh
-./update-tools.sh --dev            # install under $PWD/.local/opt instead
-./update-tools.sh --only bun,pi    # only handle the named tools
-./update-tools.sh --force          # reinstall even when up to date
-./update-tools.sh --dry-run        # print what would be done, change nothing
-./update-tools.sh --list           # list the known tools
-./update-tools.sh --docker         # validate production mode in a container
+./tool-mgr.sh --dev            # install under $PWD/.local/opt instead
+./tool-mgr.sh --only bun,pi    # only handle the named tools
+./tool-mgr.sh --force          # reinstall even when up to date
+./tool-mgr.sh --dry-run        # print what would be done, change nothing
+./tool-mgr.sh --list           # list the known tools
+./tool-mgr.sh --docker         # validate production mode in a container
 ```
 
 `--docker` is an add-on to production mode: it cannot be combined with
@@ -93,9 +93,9 @@ failed copy never leaves a half-installed tool.
 ## Testing
 
 ```sh
-./test-update-tools.sh          # quick run, small tool subset
-./test-update-tools.sh --full   # install every tool
-./test-update-tools.sh --keep   # keep the logs
+./test-tool-mgr.sh          # quick run, small tool subset
+./test-tool-mgr.sh --full   # install every tool
+./test-tool-mgr.sh --keep   # keep the logs
 ```
 
 Every scenario runs in an isolated environment and the harness prints a
@@ -112,8 +112,8 @@ The container scenarios are skipped when docker is not available.
 ## Repository layout
 
 ```text
-update-tools.sh        installer, updater and uninstaller
-test-update-tools.sh   test harness
+tool-mgr.sh        installer, updater and uninstaller
+test-tool-mgr.sh   test harness
 test/Dockerfile.*      images for the docker-in-docker simulations
 ```
 

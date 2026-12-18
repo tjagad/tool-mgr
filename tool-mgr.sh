@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# update-tools.sh - update the developer CLI tools used in this project.
+# tool-mgr.sh - update the developer CLI tools used in this project.
 #
 # Every tool gets its own prefix so a vendor installer can never touch
 # anything outside of it:
@@ -16,14 +16,14 @@
 # the tool is skipped.
 #
 # Usage:
-#   sudo ./update-tools.sh                 update everything under /opt
-#   sudo ./update-tools.sh uninstall       remove everything from /opt and its links
-#   ./update-tools.sh --dev                install under $PWD/.local/opt
-#   ./update-tools.sh --only bun,pi        only update the named tools
-#   ./update-tools.sh --force              reinstall even when up to date
-#   ./update-tools.sh --dry-run            print the commands, change nothing
-#   ./update-tools.sh --docker             validate production mode in a container
-#   ./update-tools.sh --list               list the known tools
+#   sudo ./tool-mgr.sh                 update everything under /opt
+#   sudo ./tool-mgr.sh uninstall       remove everything from /opt and its links
+#   ./tool-mgr.sh --dev                install under $PWD/.local/opt
+#   ./tool-mgr.sh --only bun,pi        only update the named tools
+#   ./tool-mgr.sh --force              reinstall even when up to date
+#   ./tool-mgr.sh --dry-run            print the commands, change nothing
+#   ./tool-mgr.sh --docker             validate production mode in a container
+#   ./tool-mgr.sh --list               list the known tools
 #
 set -uo pipefail
 
@@ -40,7 +40,7 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 usage() {
   cat <<'EOF'
-Usage: update-tools.sh [install|uninstall] [options]
+Usage: tool-mgr.sh [install|uninstall] [options]
 
   install          install or update the tools (default)
   uninstall        remove the tools from their prefix and their links
@@ -623,22 +623,22 @@ run_docker_test() {
   cat > "$DOCKER_TEST_TMP/Dockerfile" <<EOF
 FROM $image
 RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates tar unzip openssl xz-utils nodejs npm python3 >/dev/null
-COPY update-tools.sh run.sh /work/
+COPY tool-mgr.sh run.sh /work/
 WORKDIR /work
 EOF
 
   cat > "$DOCKER_TEST_TMP/run.sh" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
-./update-tools.sh --prod "$@"
+./tool-mgr.sh --prod "$@"
 first=$?
 echo
 echo '--- second run (must skip everything) ---'
-./update-tools.sh --prod "$@"
+./tool-mgr.sh --prod "$@"
 second=$?
 echo
 echo '--- uninstall (must remove everything) ---'
-./update-tools.sh uninstall --prod "$@"
+./tool-mgr.sh uninstall --prod "$@"
 third=$?
 for d in /opt/*; do
   [ -e "$d" ] || continue
@@ -654,7 +654,7 @@ done
 exit $(( first || second || third ))
 EOF
 
-  cp "$SCRIPT_PATH" "$DOCKER_TEST_TMP/update-tools.sh"
+  cp "$SCRIPT_PATH" "$DOCKER_TEST_TMP/tool-mgr.sh"
   [ -n "$ONLY" ] && args=(--only "$ONLY")
 
   printf '==> validating production mode in %s\n' "$image"

@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# test-update-tools.sh - run update-tools.sh in every mode and report a table.
+# test-tool-mgr.sh - run tool-mgr.sh in every mode and report a table.
 #
 # Every scenario runs in an isolated environment:
 #   - dev mode on the host, inside a throwaway directory
 #   - prod mode on the host, dry-run only (never touches /opt)
-#   - prod mode in a docker container (update-tools.sh --docker)
+#   - prod mode in a docker container (tool-mgr.sh --docker)
 #   - docker-in-docker simulations: docker absent, docker present but
 #     unusable for a pseudo user, docker usable
 #
-# Usage: ./test-update-tools.sh [--full] [--keep]
+# Usage: ./test-tool-mgr.sh [--full] [--keep]
 #   --full  install every tool instead of a small subset
 #   --keep  keep the logs of the run
 
 set -uo pipefail
 
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
-UPDATE="$REPO_DIR/update-tools.sh"
+UPDATE="$REPO_DIR/tool-mgr.sh"
 TEST_DIR="$REPO_DIR/test"
 
 FULL=0
@@ -164,7 +164,7 @@ t_host_docker_unusable() {
 t_dev_dry_run() {
   local d="$TEST_ROOT/dev-dry" out st
   mkdir -p "$d" && cp "$UPDATE" "$d/" || return 1
-  out=$(cd "$d" && ./update-tools.sh --dev --dry-run 2>&1); st=$?
+  out=$(cd "$d" && ./tool-mgr.sh --dev --dry-run 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   check_all_tools "$out" '%s: would update' || return 1
   echo "detail: all $TOOL_COUNT tools planned"
@@ -174,11 +174,11 @@ t_dev_install() {
   local d="$TEST_ROOT/dev-install" only=() out
   [ "$FULL" = 0 ] && only=(--only nvim,lazygit)
   mkdir -p "$d" && cp "$UPDATE" "$d/" || return 1
-  (cd "$d" && ./update-tools.sh --dev "${only[@]}") >"$d/first.log" 2>&1 || {
+  (cd "$d" && ./tool-mgr.sh --dev "${only[@]}") >"$d/first.log" 2>&1 || {
     tail -n 5 "$d/first.log"
     return 1
   }
-  out=$(cd "$d" && ./update-tools.sh --dev "${only[@]}" 2>&1) || {
+  out=$(cd "$d" && ./tool-mgr.sh --dev "${only[@]}" 2>&1) || {
     tail -n 5 <<<"$out"
     return 1
   }
@@ -209,7 +209,7 @@ t_dev_install() {
   done
   # links are repaired even when the tool is already up to date
   rm -f "$d/.local/bin/vi"
-  (cd "$d" && ./update-tools.sh --dev "${only[@]}") >/dev/null 2>&1 || return 1
+  (cd "$d" && ./tool-mgr.sh --dev "${only[@]}") >/dev/null 2>&1 || return 1
   [ "$(readlink "$d/.local/bin/vi")" = "$d/.local/opt/nvim/bin/nvim" ] || {
     echo "vi was not relinked on an up-to-date run"
     return 1
@@ -219,7 +219,7 @@ t_dev_install() {
 
 t_prod_host_dry_run() {
   local out st
-  out=$(cd "$REPO_DIR" && ./update-tools.sh --prod --dry-run 2>&1); st=$?
+  out=$(cd "$REPO_DIR" && ./tool-mgr.sh --prod --dry-run 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   grep -q 'would update\|up to date' <<<"$out" || return 1
   echo "detail: planned against /opt without writing anything"
@@ -227,7 +227,7 @@ t_prod_host_dry_run() {
 
 t_prod_host_uninstall_dry_run() {
   local out st
-  out=$(cd "$REPO_DIR" && ./update-tools.sh uninstall --prod --dry-run 2>&1); st=$?
+  out=$(cd "$REPO_DIR" && ./tool-mgr.sh uninstall --prod --dry-run 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   grep -q '(dry-run) rm' <<<"$out" || { tail -n 5 <<<"$out"; return 1; }
   echo "detail: printed the removals without touching /opt"
@@ -236,14 +236,14 @@ t_prod_host_uninstall_dry_run() {
 t_dev_uninstall() {
   local d="$TEST_ROOT/dev-uninstall" out name
   mkdir -p "$d" && cp "$UPDATE" "$d/" || return 1
-  (cd "$d" && ./update-tools.sh --dev --only nvim,lazygit) >"$d/first.log" 2>&1 || {
+  (cd "$d" && ./tool-mgr.sh --dev --only nvim,lazygit) >"$d/first.log" 2>&1 || {
     tail -n 5 "$d/first.log"
     return 1
   }
   [ -x "$d/.local/bin/nvim" ] || { echo "nvim was not installed"; return 1; }
 
   # a dry run must not remove anything
-  out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim --dry-run 2>&1) || {
+  out=$(cd "$d" && ./tool-mgr.sh uninstall --dev --only nvim --dry-run 2>&1) || {
     tail -n 5 <<<"$out"
     return 1
   }
@@ -251,7 +251,7 @@ t_dev_uninstall() {
   [ -L "$d/.local/bin/nvim" ] || { echo "the dry run removed the link"; return 1; }
 
   # uninstall only nvim: prefix and nvim/vi/vim links go, lazygit stays
-  out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim 2>&1) || {
+  out=$(cd "$d" && ./tool-mgr.sh uninstall --dev --only nvim 2>&1) || {
     tail -n 5 <<<"$out"
     return 1
   }
@@ -265,11 +265,11 @@ t_dev_uninstall() {
   [ -x "$d/.local/bin/lazygit" ] || { echo "lazygit was removed too"; return 1; }
 
   # uninstalling again is clean
-  out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim 2>&1) || return 1
+  out=$(cd "$d" && ./tool-mgr.sh uninstall --dev --only nvim 2>&1) || return 1
   grep -q 'nvim: not installed' <<<"$out" || { tail -n 5 <<<"$out"; return 1; }
 
   # the last tool takes the .local skeleton with it
-  out=$(cd "$d" && ./update-tools.sh uninstall --dev 2>&1) || {
+  out=$(cd "$d" && ./tool-mgr.sh uninstall --dev 2>&1) || {
     tail -n 5 <<<"$out"
     return 1
   }
@@ -281,7 +281,7 @@ t_docker_prod() {
   local only=() out st second
   need_docker || return $?
   [ "$FULL" = 0 ] && only=(--only nvim)
-  out=$(cd "$REPO_DIR" && ./update-tools.sh --docker --prod "${only[@]}" 2>&1); st=$?
+  out=$(cd "$REPO_DIR" && ./tool-mgr.sh --docker --prod "${only[@]}" 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   grep -q -- '--- second run (must skip everything) ---' <<<"$out" || {
     echo "the second run did not happen"
@@ -307,7 +307,7 @@ t_dind_no_docker() {
     echo "image build failed"
     return 1
   }
-  out=$(docker run --rm "$IMG_NO_DOCKER" ./update-tools.sh --prod --docker 2>&1); st=$?
+  out=$(docker run --rm "$IMG_NO_DOCKER" ./tool-mgr.sh --prod --docker 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   grep -q 'docker is not installed' <<<"$out" || { tail -n 5 <<<"$out"; return 1; }
   echo "detail: warned about the missing docker and exited 0"
@@ -329,7 +329,7 @@ t_dind_no_rights() {
     mode="daemon reachable by root, not by tester"
   fi
   out=$(docker run --rm "${mount[@]}" --user tester "$IMG_NO_RIGHTS" \
-        ./update-tools.sh --prod --docker 2>&1); st=$?
+        ./tool-mgr.sh --prod --docker 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   grep -q 'docker is installed but not usable' <<<"$out" || {
     tail -n 5 <<<"$out"
@@ -352,7 +352,7 @@ t_dind_docker_usable() {
     return 77
   fi
   out=$(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-        "$IMG_NO_RIGHTS" ./update-tools.sh --prod --docker --only nvim 2>&1); st=$?
+        "$IMG_NO_RIGHTS" ./tool-mgr.sh --prod --docker --only nvim 2>&1); st=$?
   [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
   grep -q -- '--- second run (must skip everything) ---' <<<"$out" || {
     tail -n 5 <<<"$out"
