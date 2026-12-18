@@ -27,7 +27,7 @@
 #
 set -uo pipefail
 
-TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim telegram zen)
+TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim telegram zen git-assembler)
 
 MODE=prod
 ACTION=install
@@ -98,7 +98,7 @@ fi
 # assumption about where it runs (host, VM or container): every dependency
 # is checked and all missing ones are reported at once.
 missing_deps=()
-for dep in curl tar xz; do
+for dep in curl tar xz python3; do
   command -v "$dep" >/dev/null 2>&1 || missing_deps+=("$dep")
 done
 [ ${#missing_deps[@]} -eq 0 ] ||
@@ -137,6 +137,13 @@ latest_github() { # owner/repo -> tag of the latest release
   url=$(curl -fsSL -o /dev/null -w '%{url_effective}' --connect-timeout 15 \
               "https://github.com/$1/releases/latest") || return 1
   printf '%s\n' "${url##*/}"
+}
+
+latest_gitlab() { # url-encoded project path -> tag of the latest release
+  curl -fsSL --connect-timeout 15 \
+    "https://gitlab.com/api/v4/projects/$1/releases" |
+    grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 |
+    sed -E 's/.*"([^"]+)"$/\1/'
 }
 
 prepare_dir() {
@@ -197,6 +204,7 @@ tool_bin() { # path of the main binary relative to the tool prefix
     nvim)       echo bin/nvim ;;
     telegram)   echo Telegram ;;
     zen)        echo zen ;;
+    git-assembler) echo bin/git-assembler ;;
   esac
 }
 
@@ -212,6 +220,7 @@ tool_latest_version() {
     omp)        latest_github can1357/oh-my-pi ;;
     nvim)       latest_github neovim/neovim ;;
     zen)        latest_github zen-browser/desktop ;;
+    git-assembler) latest_gitlab wavexx%2Fgit-assembler ;;
     telegram)   curl -fsSL -o /dev/null -w '%{url_effective}' --connect-timeout 15 \
                   https://telegram.org/dl/desktop/linux | sed 's|.*/||' ;;
     opencode)   curl -fsSL --connect-timeout 15 https://opencode.ai/update/api/latest/cli/npm |
@@ -415,6 +424,27 @@ install_zen() {
     "zen.linux-${target}.tar.xz"
 }
 
+# git-assembler is a single Python script, so there is nothing to unpack: take
+# the file from the latest release tag.
+install_git_assembler() {
+  local dir=$1 tag url tmp
+  tag=$(latest_gitlab wavexx%2Fgit-assembler) || return 1
+  [ -n "$tag" ] || return 1
+  url="https://gitlab.com/wavexx/git-assembler/-/raw/$tag/git-assembler"
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '    (dry-run) curl -fsSL %s ; install -m755 git-assembler %s/bin/git-assembler\n' "$url" "$dir"
+    return 0
+  fi
+  tmp=$(mktemp) || return 1
+  if ! curl -fsSL -o "$tmp" "$url"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mkdir -p "$dir/bin"
+  install -m 755 "$tmp" "$dir/bin/git-assembler"
+  rm -f "$tmp"
+}
+
 # ---------------------------------------------------------------------------
 # install / update one tool
 # ---------------------------------------------------------------------------
@@ -465,6 +495,8 @@ tool_install() {
       install_telegram "$dir" ;;
     zen)
       install_zen "$dir" ;;
+    git-assembler)
+      install_git_assembler "$dir" ;;
     *)
       return 1 ;;
   esac
@@ -565,7 +597,7 @@ run_docker_test() {
 
   cat > "$DOCKER_TEST_TMP/Dockerfile" <<EOF
 FROM $image
-RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates tar unzip openssl xz-utils nodejs npm >/dev/null
+RUN apt-get update -qq && apt-get install -y -qq curl ca-certificates tar unzip openssl xz-utils nodejs npm python3 >/dev/null
 COPY update-tools.sh run.sh /work/
 WORKDIR /work
 EOF

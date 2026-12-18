@@ -1,4 +1,4 @@
 FROM debian:testing
-RUN apt-get update -qq && apt-get install -y -qq curl xz-utils >/dev/null
+RUN apt-get update -qq && apt-get install -y -qq curl xz-utils python3 >/dev/null
 COPY update-tools.sh /work/
 WORKDIR /work
