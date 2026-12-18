@@ -225,6 +225,51 @@ t_prod_host_dry_run() {
   echo "detail: planned against /opt without writing anything"
 }
 
+t_prod_host_uninstall_dry_run() {
+  local out st
+  out=$(cd "$REPO_DIR" && ./update-tools.sh uninstall --prod --dry-run 2>&1); st=$?
+  [ "$st" -eq 0 ] || { tail -n 5 <<<"$out"; return 1; }
+  grep -q '(dry-run) rm' <<<"$out" || { tail -n 5 <<<"$out"; return 1; }
+  echo "detail: printed the removals without touching /opt"
+}
+
+t_dev_uninstall() {
+  local d="$TEST_ROOT/dev-uninstall" out name
+  mkdir -p "$d" && cp "$UPDATE" "$d/" || return 1
+  (cd "$d" && ./update-tools.sh --dev --only nvim,lazygit) >"$d/first.log" 2>&1 || {
+    tail -n 5 "$d/first.log"
+    return 1
+  }
+  [ -x "$d/.local/bin/nvim" ] || { echo "nvim was not installed"; return 1; }
+
+  # a dry run must not remove anything
+  out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim --dry-run 2>&1) || {
+    tail -n 5 <<<"$out"
+    return 1
+  }
+  [ -d "$d/.local/opt/nvim" ] || { echo "the dry run removed the prefix"; return 1; }
+  [ -L "$d/.local/bin/nvim" ] || { echo "the dry run removed the link"; return 1; }
+
+  # uninstall only nvim: prefix and nvim/vi/vim links go, lazygit stays
+  out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim 2>&1) || {
+    tail -n 5 <<<"$out"
+    return 1
+  }
+  [ ! -e "$d/.local/opt/nvim" ] || { echo "the nvim prefix still exists"; return 1; }
+  for name in nvim vi vim; do
+    [ ! -e "$d/.local/bin/$name" ] && [ ! -L "$d/.local/bin/$name" ] || {
+      echo "the $name link still exists"
+      return 1
+    }
+  done
+  [ -x "$d/.local/bin/lazygit" ] || { echo "lazygit was removed too"; return 1; }
+
+  # uninstalling again is clean
+  out=$(cd "$d" && ./update-tools.sh uninstall --dev --only nvim 2>&1) || return 1
+  grep -q 'nvim: not installed' <<<"$out" || { tail -n 5 <<<"$out"; return 1; }
+  echo "detail: removed the nvim prefix and links, kept lazygit, second uninstall clean"
+}
+
 t_docker_prod() {
   local only=() out st second
   need_docker || return $?
@@ -324,7 +369,9 @@ run_case "--docker --dev rejected"        t_cli_docker_dev
 run_case "host: --docker without daemon"  t_host_docker_unusable
 run_case "dev: dry-run"                   t_dev_dry_run
 run_case "dev: install + skip"            t_dev_install
+run_case "dev: uninstall"                 t_dev_uninstall
 run_case "prod host: dry-run"             t_prod_host_dry_run
+run_case "prod host: uninstall dry-run"   t_prod_host_uninstall_dry_run
 run_case "prod in docker: install + skip" t_docker_prod
 run_case "dind: docker absent"            t_dind_no_docker
 run_case "dind: docker without rights"    t_dind_no_rights

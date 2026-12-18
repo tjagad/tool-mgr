@@ -17,6 +17,7 @@
 #
 # Usage:
 #   sudo ./update-tools.sh                 update everything under /opt
+#   sudo ./update-tools.sh uninstall       remove everything from /opt and its links
 #   ./update-tools.sh --dev                install under $PWD/.local/opt
 #   ./update-tools.sh --only bun,pi        only update the named tools
 #   ./update-tools.sh --force              reinstall even when up to date
@@ -29,6 +30,7 @@ set -uo pipefail
 TOOLS=(bun deno lazygit lazydocker mouseless starship zellij opencode pi omp nvim)
 
 MODE=prod
+ACTION=install
 FORCE=0
 DRY_RUN=0
 DOCKER=0
@@ -38,15 +40,18 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 usage() {
   cat <<'EOF'
-Usage: update-tools.sh [options]
+Usage: update-tools.sh [install|uninstall] [options]
 
+  install          install or update the tools (default)
+  uninstall        remove the tools from their prefix and their links
   --dev            install into $PWD/.local/opt (default: /opt)
   --prod           install into /opt (default)
-  --only a,b,c     only update the listed tools
-  --force, -f      reinstall even when the tool is up to date
+  --only a,b,c     only handle the listed tools
+  --force, -f      reinstall even when the tool is up to date (install only)
   --dry-run, -n    print what would be done, change nothing
   --docker         validate production mode in a throwaway docker container
-                   (an add-on to --prod; cannot be combined with --dev)
+                   (an add-on to --prod; cannot be combined with --dev
+                   or with uninstall)
   --list           list the known tools
   -h, --help       show this help
 EOF
@@ -54,6 +59,7 @@ EOF
 
 while [ $# -gt 0 ]; do
   case $1 in
+    install|uninstall) ACTION=$1 ;;
     --dev) MODE=dev ;;
     --prod) MODE=prod ;;
     --force|-f) FORCE=1 ;;
@@ -82,6 +88,10 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 if [ "$DOCKER" = 1 ] && [ "$MODE" = dev ]; then
   die "--docker validates production mode; it cannot be combined with --dev"
+fi
+
+if [ "$DOCKER" = 1 ] && [ "$ACTION" = uninstall ]; then
+  die "--docker validates installs; it cannot be combined with uninstall"
 fi
 
 # The same prerequisites are checked in every mode.  The script makes no
@@ -405,19 +415,21 @@ tool_install() {
   esac
 }
 
+tool_links() { # every launcher name managed for a tool
+  case $1 in
+    nvim) printf '%s\n' nvim vi vim ;;
+    *)    printf '%s\n' "$1" ;;
+  esac
+}
+
 link_tool() {
   local t=$1 target name link
-  local names=("$t")
   target="$OPT_ROOT/$t/$(tool_bin "$t")"
-  # Neovim is also the vi/vim replacement on this machine.
-  case $t in
-    nvim) names+=(vi vim) ;;
-  esac
   if [ "$DRY_RUN" = 0 ] && [ ! -x "$target" ]; then
     warn "$t: installed binary not found at $target"
     return 1
   fi
-  for name in "${names[@]}"; do
+  for name in $(tool_links "$t"); do
     link="$LINK_DIR/$name"
     if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
       continue
@@ -425,6 +437,36 @@ link_tool() {
     prepare_dir "$LINK_DIR"
     run_cmd ln -sfn "$target" "$link"
   done
+}
+
+unlink_tool() { # remove the links of a tool, but only the ones we created
+  local t=$1 dir="$OPT_ROOT/$1" name link target removed=0
+  for name in $(tool_links "$t"); do
+    link="$LINK_DIR/$name"
+    [ -L "$link" ] || continue
+    target=$(readlink "$link")
+    case $target in
+      "$dir"/*) run_cmd rm -f "$link"; removed=1 ;;
+      *) warn "$name: leaving $link (it points to $target)" ;;
+    esac
+  done
+  [ "$removed" = 1 ]
+}
+
+uninstall_tool() {
+  local t=$1 dir="$OPT_ROOT/$1" removed=0
+  if [ -e "$dir" ] || [ -L "$dir" ]; then
+    run_cmd rm -rf "$dir"
+    removed=1
+  fi
+  unlink_tool "$t" && removed=1
+  if [ "$removed" = 0 ]; then
+    SUMMARY+=("$t: not installed")
+  elif [ "$DRY_RUN" = 1 ]; then
+    SUMMARY+=("$t: would remove")
+  else
+    SUMMARY+=("$t: removed")
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -502,6 +544,15 @@ EOF
 # main
 # ---------------------------------------------------------------------------
 
+print_summary() {
+  printf '\nSummary:\n'
+  if [ ${#SUMMARY[@]} -eq 0 ]; then
+    printf '  nothing selected\n'
+  else
+    for line in "${SUMMARY[@]}"; do printf '  %s\n' "$line"; done
+  fi
+}
+
 if [ "$DOCKER" = 1 ]; then
   run_docker_test
   exit $?
@@ -514,6 +565,18 @@ fi
 
 SUMMARY=()
 FAILED=0
+
+if [ "$ACTION" = uninstall ]; then
+  for t in "${TOOLS[@]}"; do
+    selected "$t" || continue
+    printf '\n'
+    log "$t ($OPT_ROOT/$t)"
+    uninstall_tool "$t"
+  done
+  print_summary
+  [ "$FAILED" = 0 ] || exit 1
+  exit 0
+fi
 
 for t in "${TOOLS[@]}"; do
   selected "$t" || continue
@@ -571,12 +634,7 @@ for t in "${TOOLS[@]}"; do
   SUMMARY+=("$t: ${installed:-not installed} -> ${newv:-unknown}")
 done
 
-printf '\nSummary:\n'
-if [ ${#SUMMARY[@]} -eq 0 ]; then
-  printf '  nothing selected\n'
-else
-  for line in "${SUMMARY[@]}"; do printf '  %s\n' "$line"; done
-fi
+print_summary
 
 if [ "$MODE" = dev ] && [ "$DRY_RUN" = 0 ]; then
   case ":$PATH:" in
