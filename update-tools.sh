@@ -337,14 +337,20 @@ install_neovim() {
     return 0
   fi
   tmp=$(mktemp -d) || return 1
+  # Extract into $tmp/root so the downloaded tarball is never copied into the
+  # prefix.
   if ! curl -fsSL -o "$tmp/$asset" "$url" ||
-     ! tar -xzf "$tmp/$asset" -C "$tmp" --strip-components=1; then
+     ! mkdir -p "$tmp/root" ||
+     ! tar -xzf "$tmp/$asset" -C "$tmp/root" --strip-components=1; then
     rm -rf "$tmp"
     return 1
   fi
   mkdir -p "$dir"
   find "$dir" -mindepth 1 -maxdepth 1 ! -name .installed-version -exec rm -rf {} +
-  cp -a "$tmp/." "$dir/"
+  cp -a "$tmp/root/." "$dir/"
+  # mktemp creates 0700 and cp -a carries that mode over; the prefix must stay
+  # traversable for every user.
+  chmod 755 "$dir"
   rm -rf "$tmp"
 }
 
@@ -400,16 +406,25 @@ tool_install() {
 }
 
 link_tool() {
-  local t=$1 target="$OPT_ROOT/$1/$(tool_bin "$1")" link="$LINK_DIR/$1"
+  local t=$1 target name link
+  local names=("$t")
+  target="$OPT_ROOT/$t/$(tool_bin "$t")"
+  # Neovim is also the vi/vim replacement on this machine.
+  case $t in
+    nvim) names+=(vi vim) ;;
+  esac
   if [ "$DRY_RUN" = 0 ] && [ ! -x "$target" ]; then
     warn "$t: installed binary not found at $target"
     return 1
   fi
-  if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
-    return 0
-  fi
-  prepare_dir "$LINK_DIR"
-  run_cmd ln -sfn "$target" "$link"
+  for name in "${names[@]}"; do
+    link="$LINK_DIR/$name"
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
+      continue
+    fi
+    prepare_dir "$LINK_DIR"
+    run_cmd ln -sfn "$target" "$link"
+  done
 }
 
 # ---------------------------------------------------------------------------

@@ -191,7 +191,30 @@ t_dev_install() {
     echo "the installed nvim does not run"
     return 1
   }
-  echo "detail: installed, binary runs, second run skipped"
+  # the nvim prefix must be traversable, clean and linked as vi/vim too
+  [ "$(stat -c %a "$d/.local/opt/nvim")" = 755 ] || {
+    echo "the nvim prefix is not mode 755"
+    return 1
+  }
+  if find "$d/.local/opt/nvim" -name '*.tar.gz' | grep -q .; then
+    echo "the downloaded tarball was left in the nvim prefix"
+    return 1
+  fi
+  local name
+  for name in vi vim; do
+    [ "$(readlink "$d/.local/bin/$name")" = "$d/.local/opt/nvim/bin/nvim" ] || {
+      echo "$name is not linked to nvim"
+      return 1
+    }
+  done
+  # links are repaired even when the tool is already up to date
+  rm -f "$d/.local/bin/vi"
+  (cd "$d" && ./update-tools.sh --dev "${only[@]}") >/dev/null 2>&1 || return 1
+  [ "$(readlink "$d/.local/bin/vi")" = "$d/.local/opt/nvim/bin/nvim" ] || {
+    echo "vi was not relinked on an up-to-date run"
+    return 1
+  }
+  echo "detail: installed, binary runs, vi/vim linked, prefix 755 and clean, second run skipped"
 }
 
 t_prod_host_dry_run() {
