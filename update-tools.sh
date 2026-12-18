@@ -362,8 +362,16 @@ tool_install() {
       run_vendor HOME="$dir" \
         bash -c 'curl -fsSL https://opencode.ai/v2/install | bash' ;;
     pi)
-      run_vendor HOME="$dir" \
-        bash -c 'curl -fsSL https://pi.dev/install.sh | bash' ;;
+      # The installer prompts on /dev/tty (install, add to profile, start
+      # now).  Without a controlling terminal it takes the defaults we want:
+      # install, leave the profile alone, do not start pi.
+      if command -v setsid >/dev/null 2>&1; then
+        run_vendor HOME="$dir" \
+          setsid --wait bash -c 'curl -fsSL https://pi.dev/install.sh | bash'
+      else
+        run_vendor HOME="$dir" \
+          bash -c 'curl -fsSL https://pi.dev/install.sh | bash'
+      fi ;;
     omp)
       run_vendor HOME="$dir" PI_INSTALL_DIR="$dir" \
         bash -c 'curl -fsSL https://omp.sh/install | bash' ;;
