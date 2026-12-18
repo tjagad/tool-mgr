@@ -616,7 +616,7 @@ run_docker_test() {
   local args=() status
   docker_check || return 0
 
-  DOCKER_TEST_IMAGE=upd-tools-prod-test
+  DOCKER_TEST_IMAGE=tool-mgr-prod-test
   DOCKER_TEST_TMP=$(mktemp -d) || { warn "cannot create a temporary directory"; return 1; }
   trap docker_test_cleanup EXIT
 

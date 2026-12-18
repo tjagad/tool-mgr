@@ -1,4 +1,4 @@
-# upd-tools
+# tool-mgr
 
 Installer, updater and uninstaller for the developer CLI tools used on this
 machine.

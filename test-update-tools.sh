@@ -34,7 +34,7 @@ TOOLS=$(sed -n 's/^TOOLS=(\(.*\))$/\1/p' "$UPDATE")
 [ -n "$TOOLS" ] || { echo "error: cannot read the tool list from $UPDATE" >&2; exit 1; }
 TOOL_COUNT=$(wc -w <<<"$TOOLS")
 
-TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/upd-tools-tests.XXXXXX") || {
+TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/tool-mgr-tests.XXXXXX") || {
   echo "error: cannot create a temporary directory" >&2
   exit 1
 }
@@ -45,7 +45,7 @@ CTX="$TEST_ROOT/context"
 cp "$UPDATE" "$CTX/"
 cp "$TEST_DIR"/Dockerfile.* "$CTX/"
 
-IMG_PREFIX="upd-tools-test-$$"
+IMG_PREFIX="tool-mgr-test-$$"
 IMG_NO_DOCKER="$IMG_PREFIX-nodocker"
 IMG_NO_RIGHTS="$IMG_PREFIX-norights"
 IMAGES=()
